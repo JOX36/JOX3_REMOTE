@@ -81,10 +81,6 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private var pendingApk: java.io.File? = null
 
-    init {
-        if (lastHost.isNotEmpty()) connect(lastHost)
-        checkUpdate(manual = false)
-    }
 
     fun checkUpdate(manual: Boolean) {
         viewModelScope.launch {
@@ -290,5 +286,12 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         conn?.close()
+    }
+
+    // Va al final a propósito: en Kotlin los «init» corren en orden, y conectar usa
+    // variables declaradas más arriba que ya deben existir.
+    init {
+        if (lastHost.isNotEmpty()) connect(lastHost)
+        checkUpdate(manual = false)
     }
 }
