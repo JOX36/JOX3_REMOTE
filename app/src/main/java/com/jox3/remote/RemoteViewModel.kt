@@ -133,6 +133,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         connectJob?.cancel()
         conn?.close()
         conn = null
+        cursorReady = null
         error = null
         phase = Phase.Conectando
         status = "Conectando con $h…\nSi en el TV aparece «¿Permitir depuración?», marca «Permitir siempre» y dale Aceptar."
@@ -175,6 +176,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun disconnect(forget: Boolean = false) {
+        cursorReady = null
         conn?.close()
         conn = null
         apps = emptyList()
@@ -202,6 +204,25 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     fun keyRepeat(code: Int) = conn?.keyRepeat(code)
     fun keyUp(code: Int) = conn?.keyUp(code)
     fun sendText(text: String) = conn?.text(text)
+
+    // ---------- Puntero ----------
+    var cursorReady by mutableStateOf<Boolean?>(null)   // null = preparando
+        private set
+
+    fun startCursor() {
+        val c = conn ?: return
+        if (cursorReady == true) return
+        cursorReady = null
+        viewModelScope.launch {
+            cursorReady = runCatching { c.startCursor() }.getOrDefault(false)
+        }
+    }
+
+    fun cursorMove(dx: Float, dy: Float) = conn?.cursorMove(dx, dy)
+    fun cursorClick() = conn?.cursorClick()
+    fun cursorLongClick() = conn?.cursorLongClick()
+    fun cursorScroll(dy: Float) = conn?.cursorScroll(dy)
+    fun cursorHide() = conn?.cursorHide()
 
     fun refreshApps() {
         val c = conn ?: return
