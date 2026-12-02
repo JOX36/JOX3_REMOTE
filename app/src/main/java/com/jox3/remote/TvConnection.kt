@@ -12,6 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -46,6 +47,23 @@ class TvConnection(private val context: Context, val host: String, val port: Int
 
     var model: String = host
         private set
+
+    /** Se llama cuando se detecta que la conexión con el TV se cayó. */
+    @Volatile var onLost: (() -> Unit)? = null
+    @Volatile private var hadFastKeys = false
+    @Volatile private var closed = false
+
+    private fun lost() {
+        if (!closed) onLost?.invoke()
+    }
+
+    /** Comprueba en pocos segundos si el TV sigue respondiendo y el control rápido sigue vivo. */
+    suspend fun isAlive(): Boolean {
+        val d = dadb ?: return false
+        if (hadFastKeys && keyStream == null) return false
+        val check = scope.async { runCatching { shellText(d, "echo ok").trim() == "ok" }.getOrDefault(false) }
+        return withTimeoutOrNull(3000) { check.await() } ?: false
+    }
 
     /** Conecta. Bloquea hasta que en el TV acepten "Permitir depuración" (la primera vez). */
     suspend fun connect() = withContext(Dispatchers.IO) {
@@ -134,10 +152,14 @@ class TvConnection(private val context: Context, val host: String, val port: Int
             } catch (_: Throwable) {
             }
             ready.complete(false)
-            if (keyStream === stream) keyStream = null
+            if (keyStream === stream) {
+                keyStream = null
+                lost()
+            }
         }
         val ok = withTimeoutOrNull(10_000) { ready.await() } ?: false
         if (ok) keyStream = stream else runCatching { stream.close() }
+        hadFastKeys = ok
         ok
     }
 
@@ -160,7 +182,10 @@ class TvConnection(private val context: Context, val host: String, val port: Int
             val s = keyStream
             val sent = s != null && runCatching { s.write(msg + "\n") }.isSuccess
             if (!sent) {
-                keyStream = null
+                if (s != null) {
+                    keyStream = null
+                    lost()
+                }
                 fallbackKey(msg)
             }
         }
@@ -178,7 +203,69 @@ class TvConnection(private val context: Context, val host: String, val port: Int
             }
             else -> return
         }
-        runCatching { shellText(d, cmd) }
+        runCatching { shellText(d, cmd) }.onFailure { lost() }
+    }
+
+    // ---------- Puntero ----------
+
+    @Volatile private var cursorStream: dadb.AdbStream? = null
+    private val cursorQueue = Channel<String>(Channel.UNLIMITED)
+    private var cursorLoopStarted = false
+
+    /**
+     * Activa el puntero del ayudante (servicio de accesibilidad) y se conecta a él.
+     * Devuelve true si quedó listo.
+     */
+    suspend fun startCursor(): Boolean = withContext(Dispatchers.IO) {
+        val d = requireDadb()
+        if (cursorStream != null) return@withContext true
+        val comp = "$HELPER_PKG/$HELPER_PKG.CursorService"
+        val current = shellText(d, "settings get secure enabled_accessibility_services").trim()
+        if (!current.contains("$HELPER_PKG/")) {
+            val list = if (current.isEmpty() || current == "null") comp else "$current:$comp"
+            shellText(d, "settings put secure enabled_accessibility_services '$list'")
+        }
+        shellText(d, "settings put secure accessibility_enabled 1")
+        // El servicio tarda un momento en arrancar.
+        repeat(20) {
+            val s = runCatching { d.open("tcp:7788") }.getOrNull()
+            if (s != null) {
+                cursorStream = s
+                if (!cursorLoopStarted) {
+                    cursorLoopStarted = true
+                    scope.launch { cursorWriterLoop() }
+                }
+                return@withContext true
+            }
+            kotlinx.coroutines.delay(300)
+        }
+        false
+    }
+
+    fun cursorMove(dx: Float, dy: Float) { cursorQueue.trySend("m %.1f %.1f".format(java.util.Locale.US, dx, dy)) }
+    fun cursorClick() { cursorQueue.trySend("c") }
+    fun cursorLongClick() { cursorQueue.trySend("l") }
+    fun cursorScroll(dy: Float) { cursorQueue.trySend("s %.1f".format(java.util.Locale.US, dy)) }
+    fun cursorHide() { cursorQueue.trySend("h") }
+
+    private suspend fun cursorWriterLoop() {
+        for (msg in cursorQueue) {
+            val s = cursorStream ?: continue
+            val ok = runCatching {
+                s.sink.writeUtf8(msg + "\n")
+                // Junta los movimientos que ya estén en cola antes de enviar.
+                while (true) {
+                    val next = cursorQueue.tryReceive().getOrNull() ?: break
+                    s.sink.writeUtf8(next + "\n")
+                }
+                s.sink.flush()
+            }.isSuccess
+            if (!ok) {
+                runCatching { s.close() }
+                cursorStream = null
+                lost()
+            }
+        }
     }
 
     // ---------- Apps ----------
@@ -237,6 +324,10 @@ class TvConnection(private val context: Context, val host: String, val port: Int
     }
 
     fun close() {
+        closed = true
+        runCatching { cursorStream?.close() }
+        cursorStream = null
+        cursorQueue.close()
         runCatching { keyStream?.write("q\n") }
         runCatching { keyStream?.close() }
         keyStream = null

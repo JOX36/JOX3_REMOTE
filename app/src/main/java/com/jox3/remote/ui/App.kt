@@ -71,6 +71,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -291,7 +293,7 @@ private fun Card(content: @Composable () -> Unit) {
 
 @Composable
 private fun ConnectedScreen(vm: RemoteViewModel) {
-    var tab by remember { mutableIntStateOf(0) }
+    val tab = vm.tab
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp),
@@ -300,23 +302,36 @@ private fun ConnectedScreen(vm: RemoteViewModel) {
             Column(Modifier.weight(1f)) {
                 Text(vm.deviceName, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (vm.fastKeys) "Conectado · respuesta rápida" else "Conectado · modo básico",
-                    color = if (vm.fastKeys) Acento else Color.Gray, fontSize = 12.sp,
+                    when {
+                        vm.reconnecting -> "Reconectando…"
+                        vm.fastKeys -> "Conectado · respuesta rápida"
+                        else -> "Conectado · modo básico"
+                    },
+                    color = if (vm.reconnecting) Color(0xFFFFC107) else if (vm.fastKeys) Acento else Color.Gray,
+                    fontSize = 12.sp,
                 )
             }
             IconButton(onClick = { vm.openSettings() }) { Icon(Icons.Filled.Settings, "Ajustes del TV") }
             IconButton(onClick = { vm.disconnect(forget = true) }) { Icon(Icons.Filled.Close, "Desconectar") }
         }
         Box(Modifier.weight(1f)) {
-            if (tab == 0) RemoteScreen(vm) else AppsScreen(vm)
+            when (tab) {
+                0 -> RemoteScreen(vm)
+                1 -> PointerScreen(vm)
+                else -> AppsScreen(vm)
+            }
         }
         NavigationBar(containerColor = Tarjeta) {
             NavigationBarItem(
-                selected = tab == 0, onClick = { tab = 0 },
+                selected = tab == 0, onClick = { vm.tab = 0 },
                 icon = { Text("🎮", fontSize = 20.sp) }, label = { Text("Control") },
             )
             NavigationBarItem(
-                selected = tab == 1, onClick = { tab = 1 },
+                selected = tab == 1, onClick = { vm.tab = 1 },
+                icon = { Text("🖱️", fontSize = 20.sp) }, label = { Text("Puntero") },
+            )
+            NavigationBarItem(
+                selected = tab == 2, onClick = { vm.tab = 2 },
                 icon = { Icon(Icons.Filled.List, null) }, label = { Text("Apps") },
             )
         }
@@ -515,6 +530,105 @@ private fun IconKey(icon: ImageVector, description: String, onClick: () -> Unit)
             contentAlignment = Alignment.Center,
         ) { Icon(icon, description, Modifier.size(30.dp)) }
         Text(description, fontSize = 12.sp, color = Color.Gray)
+    }
+}
+
+// ------------------------------------------------------------------ Puntero
+
+@Composable
+private fun PointerScreen(vm: RemoteViewModel) {
+    LaunchedEffect(vm.connId) { vm.startCursor() }
+    DisposableEffect(Unit) { onDispose { vm.cursorHide() } }
+    val view = LocalView.current
+    val speed = 2.6f
+
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        when (vm.cursorReady) {
+            null -> Text("Preparando el puntero en el TV…", color = Color.Gray, fontSize = 13.sp)
+            false -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("No se pudo activar el puntero en el TV.", color = Color(0xFFFF8A80), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { vm.startCursor() }) { Text("Reintentar") }
+            }
+            true -> Text(
+                "Mueve el dedo en el cuadro · toca para hacer clic · deja presionado para clic largo · " +
+                    "usa la franja de la derecha para subir y bajar",
+                color = Color.Gray, fontSize = 13.sp,
+            )
+        }
+
+        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Touchpad
+            Box(
+                Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(22.dp)).background(Tarjeta)
+                    .border(1.dp, Boton, RoundedCornerShape(22.dp))
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            val start = down.uptimeMillis
+                            var moved = 0f
+                            var last = down.position
+                            var longDone = false
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) break
+                                val d = ch.position - last
+                                last = ch.position
+                                moved += kotlin.math.abs(d.x) + kotlin.math.abs(d.y)
+                                if (d.x != 0f || d.y != 0f) vm.cursorMove(d.x * speed / density, d.y * speed / density)
+                                if (!longDone && moved < 24f && ch.uptimeMillis - start > 650) {
+                                    longDone = true
+                                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                    vm.cursorLongClick()
+                                }
+                                ch.consume()
+                            }
+                            if (!longDone && moved < 24f) {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                vm.cursorClick()
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("🖱️", fontSize = 40.sp, color = Color.Gray.copy(alpha = 0.4f))
+            }
+            // Franja de desplazamiento (rueda)
+            Box(
+                Modifier.width(56.dp).fillMaxSize().clip(RoundedCornerShape(22.dp)).background(Boton)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            var last = down.position
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) break
+                                val dy = ch.position.y - last.y
+                                last = ch.position
+                                if (dy != 0f) vm.cursorScroll(dy / density)
+                                ch.consume()
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.KeyboardArrowUp, null, tint = Color.Gray)
+                    Text("⋮", color = Color.Gray, fontSize = 22.sp)
+                    Icon(Icons.Filled.KeyboardArrowDown, null, tint = Color.Gray)
+                }
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            IconKey(Icons.Filled.ArrowBack, "Atrás") { vm.key(KeyEvent.KEYCODE_BACK) }
+            IconKey(Icons.Filled.Home, "Inicio") { vm.key(KeyEvent.KEYCODE_HOME) }
+            RoundKey("⏯", "Play / pausa", size = 64.dp) { vm.key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
+        }
     }
 }
 

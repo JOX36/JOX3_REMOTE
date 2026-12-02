@@ -13,6 +13,9 @@
         </intent>
     </queries>
 
+    <!-- Solo dentro del TV: el celular se conecta por ADB al puerto local 127.0.0.1:7788. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
@@ -25,5 +28,19 @@
             android:name=".AppsProvider"
             android:authorities="com.jox3.remote.helper.apps"
             android:exported="true" />
+
+        <!-- Puntero en pantalla. La app del celular lo activa por ADB. -->
+        <service
+            android:name=".CursorService"
+            android:exported="true"
+            android:label="JOX3 Remote · Puntero"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/cursor_service" />
+        </service>
     </application>
 </manifest>

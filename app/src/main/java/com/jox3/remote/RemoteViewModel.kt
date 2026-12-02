@@ -60,7 +60,16 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     val lastHost: String get() = prefs.getString("last_host", "") ?: ""
 
+    /** Pestaña abierta (Control, Puntero, Apps); se conserva al reconectar. */
+    var tab by mutableIntStateOf(0)
+    /** Cambia con cada conexión nueva, para que el puntero se vuelva a preparar. */
+    var connId by mutableIntStateOf(0)
+        private set
+    var reconnecting by mutableStateOf(false)
+        private set
+
     private var conn: TvConnection? = null
+    private var checkJob: Job? = null
     private var connectJob: Job? = null
 
     // ---------- Actualizaciones ----------
@@ -118,6 +127,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Al volver de los ajustes del permiso, sigue con la instalación. */
     fun onResume() {
+        checkAlive()
         if (pendingApk != null && Updater.canInstall(getApplication())) {
             updateNote = null
             install()
@@ -127,14 +137,23 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissUpdate() { update = null }
     fun clearUpdateNote() { updateNote = null }
 
-    fun connect(host: String) {
+    /**
+     * Conecta con el TV. Con [quiet] (reconexión al volver a la app) se queda en la
+     * pantalla del control y solo muestra «Reconectando…».
+     */
+    fun connect(host: String, quiet: Boolean = false) {
         val h = host.trim()
         if (h.isEmpty()) return
         connectJob?.cancel()
         conn?.close()
         conn = null
+        cursorReady = null
         error = null
-        phase = Phase.Conectando
+        if (quiet) {
+            reconnecting = true
+        } else {
+            phase = Phase.Conectando
+        }
         status = "Conectando con $h…\nSi en el TV aparece «¿Permitir depuración?», marca «Permitir siempre» y dale Aceptar."
         connectJob = viewModelScope.launch {
             val c = TvConnection(getApplication(), h)
@@ -146,6 +165,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
                 c.connect()
+                c.onLost = { viewModelScope.launch { if (conn === c && !reconnecting) reconnect() } }
                 conn = c
                 prefs.edit().putString("last_host", h).apply()
                 deviceName = c.model
@@ -155,16 +175,33 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 fastKeys = c.startKeyServer()
                 phase = Phase.Conectado
                 status = ""
-                refreshApps()
+                reconnecting = false
+                connId++
+                if (!quiet || apps.isEmpty()) refreshApps()
             } catch (e: Throwable) {
                 c.close()
                 if (conn === c) conn = null
                 phase = Phase.Desconectado
                 status = ""
+                reconnecting = false
                 if (e !is kotlinx.coroutines.CancellationException) {
-                    error = e.message ?: e.toString()
+                    error = if (quiet) "Se perdió la conexión con el TV y no se pudo recuperar. ${e.message ?: ""}".trim()
+                    else e.message ?: e.toString()
                 }
             }
+        }
+    }
+
+    private fun reconnect() {
+        if (lastHost.isNotEmpty()) connect(lastHost, quiet = true)
+    }
+
+    /** Al volver a la app: si la conexión se cayó mientras estaba en segundo plano, reconecta sola. */
+    private fun checkAlive() {
+        val c = conn ?: return
+        if (phase != Phase.Conectado || reconnecting || checkJob?.isActive == true) return
+        checkJob = viewModelScope.launch {
+            if (!c.isAlive() && conn === c) reconnect()
         }
     }
 
@@ -175,6 +212,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun disconnect(forget: Boolean = false) {
+        cursorReady = null
         conn?.close()
         conn = null
         apps = emptyList()
@@ -202,6 +240,25 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     fun keyRepeat(code: Int) = conn?.keyRepeat(code)
     fun keyUp(code: Int) = conn?.keyUp(code)
     fun sendText(text: String) = conn?.text(text)
+
+    // ---------- Puntero ----------
+    var cursorReady by mutableStateOf<Boolean?>(null)   // null = preparando
+        private set
+
+    fun startCursor() {
+        val c = conn ?: return
+        if (cursorReady == true) return
+        cursorReady = null
+        viewModelScope.launch {
+            cursorReady = runCatching { c.startCursor() }.getOrDefault(false)
+        }
+    }
+
+    fun cursorMove(dx: Float, dy: Float) = conn?.cursorMove(dx, dy)
+    fun cursorClick() = conn?.cursorClick()
+    fun cursorLongClick() = conn?.cursorLongClick()
+    fun cursorScroll(dy: Float) = conn?.cursorScroll(dy)
+    fun cursorHide() = conn?.cursorHide()
 
     fun refreshApps() {
         val c = conn ?: return
