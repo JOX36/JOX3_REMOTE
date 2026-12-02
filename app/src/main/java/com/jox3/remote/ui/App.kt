@@ -293,7 +293,7 @@ private fun Card(content: @Composable () -> Unit) {
 
 @Composable
 private fun ConnectedScreen(vm: RemoteViewModel) {
-    var tab by remember { mutableIntStateOf(0) }
+    val tab = vm.tab
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp),
@@ -302,8 +302,13 @@ private fun ConnectedScreen(vm: RemoteViewModel) {
             Column(Modifier.weight(1f)) {
                 Text(vm.deviceName, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (vm.fastKeys) "Conectado · respuesta rápida" else "Conectado · modo básico",
-                    color = if (vm.fastKeys) Acento else Color.Gray, fontSize = 12.sp,
+                    when {
+                        vm.reconnecting -> "Reconectando…"
+                        vm.fastKeys -> "Conectado · respuesta rápida"
+                        else -> "Conectado · modo básico"
+                    },
+                    color = if (vm.reconnecting) Color(0xFFFFC107) else if (vm.fastKeys) Acento else Color.Gray,
+                    fontSize = 12.sp,
                 )
             }
             IconButton(onClick = { vm.openSettings() }) { Icon(Icons.Filled.Settings, "Ajustes del TV") }
@@ -318,15 +323,15 @@ private fun ConnectedScreen(vm: RemoteViewModel) {
         }
         NavigationBar(containerColor = Tarjeta) {
             NavigationBarItem(
-                selected = tab == 0, onClick = { tab = 0 },
+                selected = tab == 0, onClick = { vm.tab = 0 },
                 icon = { Text("🎮", fontSize = 20.sp) }, label = { Text("Control") },
             )
             NavigationBarItem(
-                selected = tab == 1, onClick = { tab = 1 },
+                selected = tab == 1, onClick = { vm.tab = 1 },
                 icon = { Text("🖱️", fontSize = 20.sp) }, label = { Text("Puntero") },
             )
             NavigationBarItem(
-                selected = tab == 2, onClick = { tab = 2 },
+                selected = tab == 2, onClick = { vm.tab = 2 },
                 icon = { Icon(Icons.Filled.List, null) }, label = { Text("Apps") },
             )
         }
@@ -532,7 +537,7 @@ private fun IconKey(icon: ImageVector, description: String, onClick: () -> Unit)
 
 @Composable
 private fun PointerScreen(vm: RemoteViewModel) {
-    LaunchedEffect(Unit) { vm.startCursor() }
+    LaunchedEffect(vm.connId) { vm.startCursor() }
     DisposableEffect(Unit) { onDispose { vm.cursorHide() } }
     val view = LocalView.current
     val speed = 2.6f
