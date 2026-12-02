@@ -181,6 +181,67 @@ class TvConnection(private val context: Context, val host: String, val port: Int
         runCatching { shellText(d, cmd) }
     }
 
+    // ---------- Puntero ----------
+
+    @Volatile private var cursorStream: dadb.AdbStream? = null
+    private val cursorQueue = Channel<String>(Channel.UNLIMITED)
+    private var cursorLoopStarted = false
+
+    /**
+     * Activa el puntero del ayudante (servicio de accesibilidad) y se conecta a él.
+     * Devuelve true si quedó listo.
+     */
+    suspend fun startCursor(): Boolean = withContext(Dispatchers.IO) {
+        val d = requireDadb()
+        if (cursorStream != null) return@withContext true
+        val comp = "$HELPER_PKG/$HELPER_PKG.CursorService"
+        val current = shellText(d, "settings get secure enabled_accessibility_services").trim()
+        if (!current.contains("$HELPER_PKG/")) {
+            val list = if (current.isEmpty() || current == "null") comp else "$current:$comp"
+            shellText(d, "settings put secure enabled_accessibility_services '$list'")
+        }
+        shellText(d, "settings put secure accessibility_enabled 1")
+        // El servicio tarda un momento en arrancar.
+        repeat(20) {
+            val s = runCatching { d.open("tcp:7788") }.getOrNull()
+            if (s != null) {
+                cursorStream = s
+                if (!cursorLoopStarted) {
+                    cursorLoopStarted = true
+                    scope.launch { cursorWriterLoop() }
+                }
+                return@withContext true
+            }
+            kotlinx.coroutines.delay(300)
+        }
+        false
+    }
+
+    fun cursorMove(dx: Float, dy: Float) { cursorQueue.trySend("m %.1f %.1f".format(java.util.Locale.US, dx, dy)) }
+    fun cursorClick() { cursorQueue.trySend("c") }
+    fun cursorLongClick() { cursorQueue.trySend("l") }
+    fun cursorScroll(dy: Float) { cursorQueue.trySend("s %.1f".format(java.util.Locale.US, dy)) }
+    fun cursorHide() { cursorQueue.trySend("h") }
+
+    private suspend fun cursorWriterLoop() {
+        for (msg in cursorQueue) {
+            val s = cursorStream ?: continue
+            val ok = runCatching {
+                s.sink.writeUtf8(msg + "\n")
+                // Junta los movimientos que ya estén en cola antes de enviar.
+                while (true) {
+                    val next = cursorQueue.tryReceive().getOrNull() ?: break
+                    s.sink.writeUtf8(next + "\n")
+                }
+                s.sink.flush()
+            }.isSuccess
+            if (!ok) {
+                runCatching { s.close() }
+                cursorStream = null
+            }
+        }
+    }
+
     // ---------- Apps ----------
 
     suspend fun listApps(): List<TvApp> = withContext(Dispatchers.IO) {
@@ -237,6 +298,9 @@ class TvConnection(private val context: Context, val host: String, val port: Int
     }
 
     fun close() {
+        runCatching { cursorStream?.close() }
+        cursorStream = null
+        cursorQueue.close()
         runCatching { keyStream?.write("q\n") }
         runCatching { keyStream?.close() }
         keyStream = null
