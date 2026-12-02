@@ -1,7 +1,6 @@
 package com.jox3.remote.helper;
 
 import android.accessibilityservice.AccessibilityService;
-import android.accessibilityservice.GestureDescription;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -17,6 +16,7 @@ import android.view.accessibility.AccessibilityEvent;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -26,9 +26,9 @@ import java.nio.charset.StandardCharsets;
  * Puntero en pantalla manejado desde el celular.
  * El celular se conecta por ADB a 127.0.0.1:7788 (adb "tcp:7788") y manda líneas:
  *   m DX DY   mover el puntero (píxeles, relativo)
- *   c         clic donde está el puntero
- *   l         clic largo
- *   s DY      desplazar (como la rueda del mouse)
+ *   c         clic donde está el puntero (contesta "x X Y")
+ *   l         clic largo (contesta "L X Y")
+ *   s DY      desplazar como la rueda del mouse (contesta "w X Y1 Y2")
  *   h         esconder el puntero
  */
 public class CursorService extends AccessibilityService {
@@ -41,7 +41,7 @@ public class CursorService extends AccessibilityService {
     private CursorView view;
     private WindowManager.LayoutParams lp;
     private boolean shown;
-    private float x, y;
+    private volatile float x, y;
     private int w, h;
     private float pendingScroll;
     private ServerSocket server;
@@ -86,8 +86,9 @@ public class CursorService extends AccessibilityService {
                     try (Socket s = server.accept();
                          BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8))) {
                         s.setTcpNoDelay(true);
+                        OutputStream out = s.getOutputStream();
                         String line;
-                        while ((line = in.readLine()) != null) handle(line.trim());
+                        while ((line = in.readLine()) != null) handle(line.trim(), out);
                     } catch (Exception ignore) {
                     }
                 }
@@ -99,21 +100,43 @@ public class CursorService extends AccessibilityService {
         }
     }
 
-    private void handle(String line) {
+    /*
+     * El clic y el desplazamiento no se hacen aquí: muchos TV box ignoran los toques de
+     * accesibilidad. El servicio contesta al celular con la posición ("x X Y" clic,
+     * "L X Y" clic largo, "w X Y1 Y2" deslizar) y el celular se lo pasa al KeyServer,
+     * que inyecta el toque de verdad.
+     */
+    private void handle(String line, OutputStream out) {
         if (line.isEmpty()) return;
         String[] p = line.split(" ");
         try {
             switch (p[0]) {
                 case "m": {
                     float dx = Float.parseFloat(p[1]), dy = Float.parseFloat(p[2]);
-                    main.post(() -> move(dx, dy));
+                    synchronized (this) {
+                        x = Math.max(0, Math.min(w - 1, x + dx));
+                        y = Math.max(0, Math.min(h - 1, y + dy));
+                    }
+                    main.post(this::showCursor);
                     break;
                 }
-                case "c": main.post(() -> tap(60)); break;
-                case "l": main.post(() -> tap(800)); break;
+                case "c": reply(out, "x " + Math.round(x) + " " + Math.round(y)); main.post(this::showCursor); break;
+                case "l": reply(out, "L " + Math.round(x) + " " + Math.round(y)); main.post(this::showCursor); break;
                 case "s": {
                     float dy = Float.parseFloat(p[1]);
-                    main.post(() -> scroll(dy));
+                    String swipe = null;
+                    synchronized (this) {
+                        pendingScroll += dy;
+                        if (Math.abs(pendingScroll) >= 24) {
+                            float dist = Math.max(-h / 3f, Math.min(h / 3f, pendingScroll * 3f));
+                            pendingScroll = 0;
+                            float startY = Math.max(h * 0.15f, Math.min(h * 0.85f, y));
+                            float endY = Math.max(1, Math.min(h - 1, startY + dist));
+                            swipe = "w " + Math.round(x) + " " + Math.round(startY) + " " + Math.round(endY);
+                        }
+                    }
+                    if (swipe != null) reply(out, swipe);
+                    main.post(this::showCursor);
                     break;
                 }
                 case "h": main.post(this::hideCursor); break;
@@ -123,10 +146,9 @@ public class CursorService extends AccessibilityService {
         }
     }
 
-    private void move(float dx, float dy) {
-        x = Math.max(0, Math.min(w - 1, x + dx));
-        y = Math.max(0, Math.min(h - 1, y + dy));
-        showCursor();
+    private static void reply(OutputStream out, String msg) throws java.io.IOException {
+        out.write((msg + "\n").getBytes(StandardCharsets.UTF_8));
+        out.flush();
     }
 
     private void showCursor() {
@@ -151,34 +173,6 @@ public class CursorService extends AccessibilityService {
             try { wm.removeView(view); } catch (Exception ignore) { }
             shown = false;
         }
-    }
-
-    private void tap(long durationMs) {
-        showCursor();
-        Path path = new Path();
-        path.moveTo(x, y);
-        GestureDescription g = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, durationMs))
-                .build();
-        dispatchGesture(g, null, null);
-    }
-
-    /** Desplaza arrastrando "con el dedo" desde el puntero; se agrupa para que sea suave. */
-    private void scroll(float dy) {
-        showCursor();
-        pendingScroll += dy;
-        if (Math.abs(pendingScroll) < 24) return;
-        float dist = Math.max(-h / 2f, Math.min(h / 2f, pendingScroll * 3f));
-        pendingScroll = 0;
-        float startY = Math.max(10, Math.min(h - 10, y));
-        float endY = Math.max(1, Math.min(h - 1, startY + dist));
-        Path path = new Path();
-        path.moveTo(x, startY);
-        path.lineTo(x, endY);
-        GestureDescription g = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 180))
-                .build();
-        dispatchGesture(g, null, null);
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
