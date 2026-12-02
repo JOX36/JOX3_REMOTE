@@ -12,6 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -46,6 +47,23 @@ class TvConnection(private val context: Context, val host: String, val port: Int
 
     var model: String = host
         private set
+
+    /** Se llama cuando se detecta que la conexión con el TV se cayó. */
+    @Volatile var onLost: (() -> Unit)? = null
+    @Volatile private var hadFastKeys = false
+    @Volatile private var closed = false
+
+    private fun lost() {
+        if (!closed) onLost?.invoke()
+    }
+
+    /** Comprueba en pocos segundos si el TV sigue respondiendo y el control rápido sigue vivo. */
+    suspend fun isAlive(): Boolean {
+        val d = dadb ?: return false
+        if (hadFastKeys && keyStream == null) return false
+        val check = scope.async { runCatching { shellText(d, "echo ok").trim() == "ok" }.getOrDefault(false) }
+        return withTimeoutOrNull(3000) { check.await() } ?: false
+    }
 
     /** Conecta. Bloquea hasta que en el TV acepten "Permitir depuración" (la primera vez). */
     suspend fun connect() = withContext(Dispatchers.IO) {
@@ -134,10 +152,14 @@ class TvConnection(private val context: Context, val host: String, val port: Int
             } catch (_: Throwable) {
             }
             ready.complete(false)
-            if (keyStream === stream) keyStream = null
+            if (keyStream === stream) {
+                keyStream = null
+                lost()
+            }
         }
         val ok = withTimeoutOrNull(10_000) { ready.await() } ?: false
         if (ok) keyStream = stream else runCatching { stream.close() }
+        hadFastKeys = ok
         ok
     }
 
@@ -160,7 +182,10 @@ class TvConnection(private val context: Context, val host: String, val port: Int
             val s = keyStream
             val sent = s != null && runCatching { s.write(msg + "\n") }.isSuccess
             if (!sent) {
-                keyStream = null
+                if (s != null) {
+                    keyStream = null
+                    lost()
+                }
                 fallbackKey(msg)
             }
         }
@@ -178,7 +203,7 @@ class TvConnection(private val context: Context, val host: String, val port: Int
             }
             else -> return
         }
-        runCatching { shellText(d, cmd) }
+        runCatching { shellText(d, cmd) }.onFailure { lost() }
     }
 
     // ---------- Puntero ----------
@@ -238,6 +263,7 @@ class TvConnection(private val context: Context, val host: String, val port: Int
             if (!ok) {
                 runCatching { s.close() }
                 cursorStream = null
+                lost()
             }
         }
     }
@@ -298,6 +324,7 @@ class TvConnection(private val context: Context, val host: String, val port: Int
     }
 
     fun close() {
+        closed = true
         runCatching { cursorStream?.close() }
         cursorStream = null
         cursorQueue.close()
