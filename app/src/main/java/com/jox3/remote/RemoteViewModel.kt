@@ -63,9 +63,69 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     private var conn: TvConnection? = null
     private var connectJob: Job? = null
 
+    // ---------- Actualizaciones ----------
+    var update by mutableStateOf<UpdateInfo?>(null)
+        private set
+    var updateProgress by mutableStateOf<Int?>(null)
+        private set
+    var updateNote by mutableStateOf<String?>(null)
+        private set
+    private var pendingApk: java.io.File? = null
+
     init {
         if (lastHost.isNotEmpty()) connect(lastHost)
+        checkUpdate(manual = false)
     }
+
+    fun checkUpdate(manual: Boolean) {
+        viewModelScope.launch {
+            val info = runCatching { Updater.check() }.getOrNull()
+            if (info != null) update = info
+            else if (manual) updateNote = "Ya tienes la versión más reciente."
+        }
+    }
+
+    fun startUpdate() {
+        val info = update ?: return
+        if (updateProgress != null) return
+        updateProgress = 0
+        viewModelScope.launch {
+            runCatching { Updater.download(getApplication(), info) { updateProgress = it } }
+                .onSuccess { apk ->
+                    pendingApk = apk
+                    updateProgress = null
+                    install()
+                }
+                .onFailure {
+                    updateProgress = null
+                    updateNote = "No se pudo descargar: ${it.message}"
+                }
+        }
+    }
+
+    private fun install() {
+        val apk = pendingApk ?: return
+        val ctx = getApplication<Application>()
+        if (!Updater.canInstall(ctx)) {
+            updateNote = "Activa «Permitir de esta fuente» para JOX3 Remote y vuelve a la app: la instalación sigue sola."
+            Updater.openInstallPermission(ctx)
+            return
+        }
+        pendingApk = null
+        update = null
+        Updater.install(ctx, apk)
+    }
+
+    /** Al volver de los ajustes del permiso, sigue con la instalación. */
+    fun onResume() {
+        if (pendingApk != null && Updater.canInstall(getApplication())) {
+            updateNote = null
+            install()
+        }
+    }
+
+    fun dismissUpdate() { update = null }
+    fun clearUpdateNote() { updateNote = null }
 
     fun connect(host: String) {
         val h = host.trim()

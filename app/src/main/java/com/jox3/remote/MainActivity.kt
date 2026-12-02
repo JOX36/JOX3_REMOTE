@@ -16,6 +16,11 @@ class MainActivity : ComponentActivity() {
         setContent { App(vm) }
     }
 
+    override fun onResume() {
+        super.onResume()
+        vm.onResume()
+    }
+
     // Los botones de volumen del celular manejan el volumen del TV mientras hay conexión.
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (vm.phase == Phase.Conectado &&

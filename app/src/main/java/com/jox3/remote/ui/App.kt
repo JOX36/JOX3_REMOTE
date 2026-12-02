@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -95,6 +96,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jox3.remote.BuildConfig
 import com.jox3.remote.Phase
 import com.jox3.remote.RemoteViewModel
 import com.jox3.remote.TvApp
@@ -126,6 +128,7 @@ fun App(vm: RemoteViewModel) {
                     else -> ConnectScreen(vm)
                 }
             }
+            UpdateDialogs(vm)
             vm.error?.let { msg ->
                 AlertDialog(
                     onDismissRequest = { vm.clearError() },
@@ -135,6 +138,46 @@ fun App(vm: RemoteViewModel) {
                 )
             }
         }
+    }
+}
+
+// ------------------------------------------------------------------ Actualizaciones
+
+@Composable
+private fun UpdateDialogs(vm: RemoteViewModel) {
+    vm.update?.let { info ->
+        val progress = vm.updateProgress
+        AlertDialog(
+            onDismissRequest = { if (progress == null) vm.dismissUpdate() },
+            title = { Text("Nueva versión ${info.name}") },
+            text = {
+                Column {
+                    if (info.notes.isNotBlank()) {
+                        Text(info.notes, fontSize = 14.sp, modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()))
+                    } else {
+                        Text("Hay una versión nueva de JOX3 Remote.")
+                    }
+                    if (progress != null) {
+                        Spacer(Modifier.height(12.dp))
+                        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                        Text("Descargando… $progress%", fontSize = 12.sp, color = Color.Gray)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.startUpdate() }, enabled = progress == null) { Text("Actualizar") }
+            },
+            dismissButton = {
+                if (progress == null) TextButton(onClick = { vm.dismissUpdate() }) { Text("Después") }
+            },
+        )
+    }
+    vm.updateNote?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { vm.clearUpdateNote() },
+            confirmButton = { TextButton(onClick = { vm.clearUpdateNote() }) { Text("Entendido") } },
+            text = { Text(msg) },
+        )
     }
 }
 
@@ -228,6 +271,11 @@ private fun ConnectScreen(vm: RemoteViewModel) {
                     "5. Al conectar, acepta en el TV «Permitir siempre desde este equipo».",
                 color = Color.LightGray, fontSize = 14.sp, lineHeight = 20.sp,
             )
+        }
+
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Versión ${BuildConfig.VERSION_NAME}", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = { vm.checkUpdate(manual = true) }) { Text("Buscar actualización") }
         }
     }
 }
