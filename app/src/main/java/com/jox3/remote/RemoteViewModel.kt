@@ -1,0 +1,161 @@
+package com.jox3.remote
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class Phase { Desconectado, Conectando, Conectado }
+
+class RemoteViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val prefs = app.getSharedPreferences("remote", Context.MODE_PRIVATE)
+
+    var phase by mutableStateOf(Phase.Desconectado)
+        private set
+    var status by mutableStateOf("")
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var deviceName by mutableStateOf("")
+        private set
+    var fastKeys by mutableStateOf(false)
+        private set
+
+    var found by mutableStateOf<List<String>>(emptyList())
+        private set
+    var scanning by mutableStateOf(false)
+        private set
+    var scanProgress by mutableIntStateOf(0)
+        private set
+
+    var apps by mutableStateOf<List<TvApp>>(emptyList())
+        private set
+    var loadingApps by mutableStateOf(false)
+        private set
+
+    val lastHost: String get() = prefs.getString("last_host", "") ?: ""
+
+    private var conn: TvConnection? = null
+    private var connectJob: Job? = null
+
+    init {
+        if (lastHost.isNotEmpty()) connect(lastHost)
+    }
+
+    fun connect(host: String) {
+        val h = host.trim()
+        if (h.isEmpty()) return
+        connectJob?.cancel()
+        conn?.close()
+        conn = null
+        error = null
+        phase = Phase.Conectando
+        status = "Conectando con $h…\nSi en el TV aparece «¿Permitir depuración?», marca «Permitir siempre» y dale Aceptar."
+        connectJob = viewModelScope.launch {
+            val c = TvConnection(getApplication(), h)
+            try {
+                if (!withContext(Dispatchers.IO) { NetworkScanner.isOpen(h, c.port, 2500) }) {
+                    throw IllegalStateException(
+                        "No responde $h. Revisa que el TV box esté encendido, en la misma red Wi‑Fi " +
+                            "y con la «Depuración USB» activada en Opciones para desarrolladores."
+                    )
+                }
+                c.connect()
+                conn = c
+                prefs.edit().putString("last_host", h).apply()
+                deviceName = c.model
+                runCatching { c.ensureHelper { status = it } }
+                    .onFailure { error = it.message }
+                status = "Preparando el control…"
+                fastKeys = c.startKeyServer()
+                phase = Phase.Conectado
+                status = ""
+                refreshApps()
+            } catch (e: Throwable) {
+                c.close()
+                if (conn === c) conn = null
+                phase = Phase.Desconectado
+                status = ""
+                if (e !is kotlinx.coroutines.CancellationException) {
+                    error = e.message ?: e.toString()
+                }
+            }
+        }
+    }
+
+    fun cancelConnect() {
+        connectJob?.cancel()
+        phase = Phase.Desconectado
+        status = ""
+    }
+
+    fun disconnect(forget: Boolean = false) {
+        conn?.close()
+        conn = null
+        apps = emptyList()
+        phase = Phase.Desconectado
+        if (forget) prefs.edit().remove("last_host").apply()
+    }
+
+    fun scan() {
+        if (scanning) return
+        scanning = true
+        scanProgress = 0
+        error = null
+        viewModelScope.launch {
+            val list = NetworkScanner.scan(getApplication()) { scanProgress = it }
+            found = list
+            scanning = false
+            if (list.isEmpty()) {
+                error = "No encontré ningún TV box con la depuración activada en esta red."
+            }
+        }
+    }
+
+    fun key(code: Int) = conn?.key(code)
+    fun keyDown(code: Int) = conn?.keyDown(code)
+    fun keyRepeat(code: Int) = conn?.keyRepeat(code)
+    fun keyUp(code: Int) = conn?.keyUp(code)
+    fun sendText(text: String) = conn?.text(text)
+
+    fun refreshApps() {
+        val c = conn ?: return
+        loadingApps = true
+        viewModelScope.launch {
+            runCatching { c.listApps() }
+                .onSuccess { apps = it }
+                .onFailure { error = "No pude leer las apps: ${it.message}" }
+            loadingApps = false
+        }
+    }
+
+    fun launch(app: TvApp) {
+        val c = conn ?: return
+        viewModelScope.launch { runCatching { c.launch(app) }.onFailure { error = it.message } }
+    }
+
+    fun forceStop(app: TvApp) {
+        val c = conn ?: return
+        viewModelScope.launch { runCatching { c.forceStop(app.pkg) } }
+    }
+
+    fun openSettings() {
+        val c = conn ?: return
+        viewModelScope.launch { runCatching { c.openSettings() } }
+    }
+
+    fun clearError() { error = null }
+
+    override fun onCleared() {
+        conn?.close()
+    }
+}

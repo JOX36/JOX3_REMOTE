@@ -1,0 +1,52 @@
+// Ayudante que se instala solo en el TV box (lo instala la app del celular).
+// No tiene ícono ni pantalla: solo le entrega al celular la lista de apps con
+// sus íconos y recibe las teclas del control con respuesta inmediata.
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    compileSdk 36
+    namespace "com.jox3.remote.helper"
+
+    defaultConfig {
+        applicationId "com.jox3.remote.helper"
+        minSdk 21
+        targetSdk 34
+        def runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
+        versionCode 100 + runNumber
+        versionName "1.0.${runNumber}"
+    }
+
+    def keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
+    def hasReleaseKey = keystorePath != null && new File(keystorePath).exists()
+
+    signingConfigs {
+        release {
+            if (hasReleaseKey) {
+                storeFile file(keystorePath)
+                storePassword System.getenv("SIGNING_STORE_PASSWORD")
+                keyAlias System.getenv("SIGNING_KEY_ALIAS") ?: "jox3"
+                keyPassword System.getenv("SIGNING_STORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Sin ofuscar: el celular arranca KeyServer por su nombre.
+            minifyEnabled false
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}

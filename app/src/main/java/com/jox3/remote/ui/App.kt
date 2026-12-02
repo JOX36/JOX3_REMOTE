@@ -1,0 +1,536 @@
+package com.jox3.remote.ui
+
+import android.graphics.BitmapFactory
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jox3.remote.Phase
+import com.jox3.remote.RemoteViewModel
+import com.jox3.remote.TvApp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+private val Fondo = Color(0xFF0E1117)
+private val Tarjeta = Color(0xFF1A2130)
+private val Boton = Color(0xFF242E42)
+private val Acento = Color(0xFF00C2FF)
+
+@Composable
+fun App(vm: RemoteViewModel) {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Acento,
+            onPrimary = Color.Black,
+            background = Fondo,
+            surface = Fondo,
+            surfaceVariant = Tarjeta,
+            secondaryContainer = Boton,
+        )
+    ) {
+        Surface(Modifier.fillMaxSize(), color = Fondo) {
+            Box(Modifier.systemBarsPadding().imePadding()) {
+                when (vm.phase) {
+                    Phase.Conectado -> ConnectedScreen(vm)
+                    else -> ConnectScreen(vm)
+                }
+            }
+            vm.error?.let { msg ->
+                AlertDialog(
+                    onDismissRequest = { vm.clearError() },
+                    confirmButton = { TextButton(onClick = { vm.clearError() }) { Text("Entendido") } },
+                    title = { Text("Aviso") },
+                    text = { Text(msg) },
+                )
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Conexión
+
+@Composable
+private fun ConnectScreen(vm: RemoteViewModel) {
+    var ip by remember { mutableStateOf(vm.lastHost) }
+    val connecting = vm.phase == Phase.Conectando
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("JOX3 Remote", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Acento)
+        Text("Controla tu TV box desde el celular", color = Color.LightGray)
+
+        if (connecting) {
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Text(vm.status, Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = { vm.cancelConnect() }) { Text("Cancelar") }
+            }
+            return@Column
+        }
+
+        Card {
+            Text("Buscar en mi Wi‑Fi", fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { vm.scan() }, enabled = !vm.scanning, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Search, null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (vm.scanning) "Buscando… ${vm.scanProgress}%" else "Buscar TV box")
+            }
+            if (vm.scanning) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(progress = { vm.scanProgress / 100f }, modifier = Modifier.fillMaxWidth())
+            }
+            vm.found.forEach { host ->
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Boton)
+                        .clickable { vm.connect(host) }.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("📺", fontSize = 22.sp)
+                    Spacer(Modifier.width(12.dp))
+                    Text(host, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                    Text("Conectar", color = Acento)
+                }
+            }
+        }
+
+        Card {
+            Text("O escribe la IP del TV box", fontWeight = FontWeight.SemiBold)
+            Text(
+                "La ves en el TV: Configuración → Internet y red → tu Wi‑Fi.",
+                color = Color.Gray, fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = ip,
+                onValueChange = { ip = it.filter { c -> c.isDigit() || c == '.' } },
+                label = { Text("Ej: 192.168.1.50") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                    imeAction = ImeAction.Go,
+                ),
+                keyboardActions = KeyboardActions(onGo = { vm.connect(ip) }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { vm.connect(ip) }, enabled = ip.count { it == '.' } == 3, modifier = Modifier.fillMaxWidth()) {
+                Text("Conectar")
+            }
+        }
+
+        Card {
+            Text("Antes de la primera vez", fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "1. En el TV: Configuración → Preferencias del dispositivo → Información.\n" +
+                    "2. Baja a «Compilación» y presiona OK 7 veces.\n" +
+                    "3. Regresa: entra a «Opciones para desarrolladores» y activa «Depuración USB».\n" +
+                    "4. El celular y el TV box deben estar en la misma red Wi‑Fi.\n" +
+                    "5. Al conectar, acepta en el TV «Permitir siempre desde este equipo».",
+                color = Color.LightGray, fontSize = 14.sp, lineHeight = 20.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Card(content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Tarjeta).padding(16.dp)
+    ) { content() }
+}
+
+// ------------------------------------------------------------------ Conectado
+
+@Composable
+private fun ConnectedScreen(vm: RemoteViewModel) {
+    var tab by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(vm.deviceName, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (vm.fastKeys) "Conectado · respuesta rápida" else "Conectado · modo básico",
+                    color = if (vm.fastKeys) Acento else Color.Gray, fontSize = 12.sp,
+                )
+            }
+            IconButton(onClick = { vm.openSettings() }) { Icon(Icons.Filled.Settings, "Ajustes del TV") }
+            IconButton(onClick = { vm.disconnect(forget = true) }) { Icon(Icons.Filled.Close, "Desconectar") }
+        }
+        Box(Modifier.weight(1f)) {
+            if (tab == 0) RemoteScreen(vm) else AppsScreen(vm)
+        }
+        NavigationBar(containerColor = Tarjeta) {
+            NavigationBarItem(
+                selected = tab == 0, onClick = { tab = 0 },
+                icon = { Text("🎮", fontSize = 20.sp) }, label = { Text("Control") },
+            )
+            NavigationBarItem(
+                selected = tab == 1, onClick = { tab = 1 },
+                icon = { Icon(Icons.Filled.List, null) }, label = { Text("Apps") },
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Control
+
+@Composable
+private fun RemoteScreen(vm: RemoteViewModel) {
+    var text by remember { mutableStateOf("") }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            RoundKey("⏻", "Apagar / encender", color = Color(0xFF5A1F27)) { vm.key(KeyEvent.KEYCODE_POWER) }
+            RoundKey("🔇", "Silencio") { vm.key(KeyEvent.KEYCODE_VOLUME_MUTE) }
+        }
+
+        DPad(vm)
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            IconKey(Icons.Filled.ArrowBack, "Atrás") { vm.key(KeyEvent.KEYCODE_BACK) }
+            IconKey(Icons.Filled.Home, "Inicio") { vm.key(KeyEvent.KEYCODE_HOME) }
+            IconKey(Icons.Filled.Menu, "Menú") { vm.key(KeyEvent.KEYCODE_MENU) }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            HoldKey(KeyEvent.KEYCODE_VOLUME_DOWN, vm, Modifier.size(width = 96.dp, height = 56.dp), RoundedCornerShape(28.dp)) {
+                Text("Vol −", fontWeight = FontWeight.SemiBold)
+            }
+            HoldKey(KeyEvent.KEYCODE_VOLUME_UP, vm, Modifier.size(width = 96.dp, height = 56.dp), RoundedCornerShape(28.dp)) {
+                Text("Vol +", fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            HoldKey(KeyEvent.KEYCODE_MEDIA_REWIND, vm, Modifier.size(64.dp), CircleShape) { Text("⏪", fontSize = 22.sp) }
+            RoundKey("⏯", "Play / pausa", size = 72.dp) { vm.key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
+            HoldKey(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, vm, Modifier.size(64.dp), CircleShape) { Text("⏩", fontSize = 22.sp) }
+        }
+
+        Card {
+            Text("Escribir en el TV", fontWeight = FontWeight.SemiBold)
+            Text("Pon el cursor en un buscador del TV y escribe aquí.", color = Color.Gray, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    placeholder = { Text("Película, canal…") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = {
+                        vm.sendText(text); vm.key(KeyEvent.KEYCODE_ENTER); text = ""
+                    }),
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { vm.sendText(text); text = "" }) { Icon(Icons.Filled.Send, "Enviar") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { vm.key(KeyEvent.KEYCODE_DEL) }) { Text("⌫ Borrar") }
+                TextButton(onClick = { vm.key(KeyEvent.KEYCODE_ENTER) }) { Text("↵ Enter") }
+            }
+        }
+        Text(
+            "Tip: los botones de volumen del celular también suben y bajan el volumen del TV.",
+            color = Color.Gray, fontSize = 12.sp, textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun DPad(vm: RemoteViewModel) {
+    val size = 250.dp
+    Box(
+        Modifier.size(size).clip(CircleShape).background(Tarjeta).border(2.dp, Boton, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        val arrow = 74.dp
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 6.dp)) {
+            HoldKey(KeyEvent.KEYCODE_DPAD_UP, vm, Modifier.size(arrow), CircleShape, Color.Transparent) {
+                Icon(Icons.Filled.KeyboardArrowUp, "Arriba", Modifier.size(44.dp))
+            }
+        }
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)) {
+            HoldKey(KeyEvent.KEYCODE_DPAD_DOWN, vm, Modifier.size(arrow), CircleShape, Color.Transparent) {
+                Icon(Icons.Filled.KeyboardArrowDown, "Abajo", Modifier.size(44.dp))
+            }
+        }
+        Box(Modifier.align(Alignment.CenterStart).padding(start = 6.dp)) {
+            HoldKey(KeyEvent.KEYCODE_DPAD_LEFT, vm, Modifier.size(arrow), CircleShape, Color.Transparent) {
+                Icon(Icons.Filled.KeyboardArrowLeft, "Izquierda", Modifier.size(44.dp))
+            }
+        }
+        Box(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp)) {
+            HoldKey(KeyEvent.KEYCODE_DPAD_RIGHT, vm, Modifier.size(arrow), CircleShape, Color.Transparent) {
+                Icon(Icons.Filled.KeyboardArrowRight, "Derecha", Modifier.size(44.dp))
+            }
+        }
+        HoldKey(KeyEvent.KEYCODE_DPAD_CENTER, vm, Modifier.size(92.dp), CircleShape, Acento) {
+            Text("OK", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+        }
+    }
+}
+
+/**
+ * Botón que se comporta como el del control físico: al presionar manda "tecla abajo",
+ * si se deja presionado repite (sirve para desplazarse rápido o para la pulsación larga)
+ * y al soltar manda "tecla arriba".
+ */
+@Composable
+private fun HoldKey(
+    code: Int,
+    vm: RemoteViewModel,
+    modifier: Modifier,
+    shape: androidx.compose.ui.graphics.Shape,
+    color: Color = Boton,
+    content: @Composable () -> Unit,
+) {
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    var pressed by remember { mutableStateOf(false) }
+    Box(
+        modifier
+            .clip(shape)
+            .background(if (pressed) Acento.copy(alpha = 0.35f) else color)
+            .pointerInput(code) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    pressed = true
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    vm.keyDown(code)
+                    val repeat = scope.launch {
+                        delay(450)
+                        while (isActive) {
+                            vm.keyRepeat(code)
+                            delay(110)
+                        }
+                    }
+                    waitForUpOrCancellation()
+                    repeat.cancel()
+                    vm.keyUp(code)
+                    pressed = false
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+private fun RoundKey(
+    symbol: String,
+    description: String,
+    size: Dp = 60.dp,
+    color: Color = Boton,
+    onClick: () -> Unit,
+) {
+    val view = LocalView.current
+    Box(
+        Modifier.size(size).clip(CircleShape).background(color).clickable {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            onClick()
+        },
+        contentAlignment = Alignment.Center,
+    ) { Text(symbol, fontSize = 24.sp) }
+}
+
+@Composable
+private fun IconKey(icon: ImageVector, description: String, onClick: () -> Unit) {
+    val view = LocalView.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(64.dp).clip(CircleShape).background(Boton).clickable {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                onClick()
+            },
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, description, Modifier.size(30.dp)) }
+        Text(description, fontSize = 12.sp, color = Color.Gray)
+    }
+}
+
+// ------------------------------------------------------------------ Apps
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AppsScreen(vm: RemoteViewModel) {
+    var query by remember { mutableStateOf("") }
+    val list = vm.apps.filter { query.isBlank() || it.label.contains(query.trim(), ignoreCase = true) }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                placeholder = { Text("Buscar app") },
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { vm.refreshApps() }) { Icon(Icons.Filled.Refresh, "Actualizar") }
+        }
+        if (vm.loadingApps && vm.apps.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.height(10.dp))
+                    Text("Leyendo las apps del TV…", color = Color.Gray)
+                }
+            }
+            return@Column
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(92.dp),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(list, key = { it.pkg }) { app ->
+                var menu by remember { mutableStateOf(false) }
+                val view = LocalView.current
+                Box {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    vm.launch(app)
+                                },
+                                onLongClick = { menu = true },
+                            )
+                            .padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        AppIcon(app)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            app.label, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center, lineHeight = 14.sp,
+                        )
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Abrir en el TV") }, onClick = { menu = false; vm.launch(app) })
+                        DropdownMenuItem(text = { Text("Cerrar app (forzar)") }, onClick = { menu = false; vm.forceStop(app) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppIcon(app: TvApp) {
+    val bmp = remember(app.pkg) {
+        app.iconPng?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() }
+    }
+    Box(
+        Modifier.size(64.dp).aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(Boton),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bmp != null) {
+            Image(bmp, app.label, Modifier.fillMaxSize())
+        } else {
+            Text(app.label.take(1).uppercase(), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Acento)
+        }
+    }
+}
