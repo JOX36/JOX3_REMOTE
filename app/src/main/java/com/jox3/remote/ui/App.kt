@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -77,7 +79,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -280,7 +286,7 @@ private fun RemoteScreen(vm: RemoteViewModel) {
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            RoundKey("⏻", "Apagar / encender", color = Color(0xFF5A1F27)) { vm.key(KeyEvent.KEYCODE_POWER) }
+            RoundKey("", "Apagar / encender", color = Color(0xFF5A1F27), icon = { PowerIcon() }) { vm.key(KeyEvent.KEYCODE_POWER) }
             RoundKey("🔇", "Silencio") { vm.key(KeyEvent.KEYCODE_VOLUME_MUTE) }
         }
 
@@ -421,6 +427,7 @@ private fun RoundKey(
     description: String,
     size: Dp = 60.dp,
     color: Color = Boton,
+    icon: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val view = LocalView.current
@@ -430,7 +437,22 @@ private fun RoundKey(
             onClick()
         },
         contentAlignment = Alignment.Center,
-    ) { Text(symbol, fontSize = 24.sp) }
+    ) { if (icon != null) icon() else Text(symbol, fontSize = 24.sp) }
+}
+
+/** Símbolo de encendido dibujado (el carácter ⏻ no existe en muchas fuentes de Android). */
+@Composable
+private fun PowerIcon() {
+    Canvas(Modifier.size(28.dp)) {
+        val s = size.minDimension
+        val w = s * 0.11f
+        drawArc(
+            color = Color.White, startAngle = -60f, sweepAngle = 300f, useCenter = false,
+            topLeft = Offset(s * 0.12f, s * 0.16f), size = Size(s * 0.76f, s * 0.76f),
+            style = Stroke(width = w, cap = StrokeCap.Round),
+        )
+        drawLine(Color.White, Offset(s / 2, s * 0.06f), Offset(s / 2, s * 0.5f), strokeWidth = w, cap = StrokeCap.Round)
+    }
 }
 
 @Composable
@@ -454,7 +476,12 @@ private fun IconKey(icon: ImageVector, description: String, onClick: () -> Unit)
 @Composable
 private fun AppsScreen(vm: RemoteViewModel) {
     var query by remember { mutableStateOf("") }
-    val list = vm.apps.filter { query.isBlank() || it.label.contains(query.trim(), ignoreCase = true) }
+    var showHidden by remember { mutableStateOf(false) }
+    val hiddenCount = vm.apps.count { vm.isHidden(it) }
+    val list = vm.apps.filter {
+        (showHidden || !vm.isHidden(it)) &&
+            (query.isBlank() || it.label.contains(query.trim(), ignoreCase = true))
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -511,6 +538,18 @@ private fun AppsScreen(vm: RemoteViewModel) {
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Abrir en el TV") }, onClick = { menu = false; vm.launch(app) })
                         DropdownMenuItem(text = { Text("Cerrar app (forzar)") }, onClick = { menu = false; vm.forceStop(app) })
+                        if (vm.isHidden(app)) {
+                            DropdownMenuItem(text = { Text("Volver a mostrar") }, onClick = { menu = false; vm.setHidden(app, false) })
+                        } else {
+                            DropdownMenuItem(text = { Text("Ocultar de la lista") }, onClick = { menu = false; vm.setHidden(app, true) })
+                        }
+                    }
+                }
+            }
+            if (hiddenCount > 0) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    TextButton(onClick = { showHidden = !showHidden }) {
+                        Text(if (showHidden) "Esconder las apps ocultas" else "Mostrar apps ocultas ($hiddenCount)", color = Color.Gray)
                     }
                 }
             }

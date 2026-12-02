@@ -42,6 +42,22 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     var loadingApps by mutableStateOf(false)
         private set
 
+    private var hidden by mutableStateOf(prefs.getStringSet("hidden", emptySet())!!.toSet())
+    private var shown by mutableStateOf(prefs.getStringSet("shown", emptySet())!!.toSet())
+
+    /** Pantallas internas del sistema que no son apps de verdad (p. ej. «SdtRcuUpgradeActivity»). */
+    private fun looksLikeJunk(app: TvApp) =
+        Regex("^[A-Za-z0-9_]*Activity$").matches(app.label) || app.label == app.pkg
+
+    fun isHidden(app: TvApp): Boolean =
+        app.pkg in hidden || (looksLikeJunk(app) && app.pkg !in shown)
+
+    fun setHidden(app: TvApp, hide: Boolean) {
+        hidden = if (hide) hidden + app.pkg else hidden - app.pkg
+        shown = if (hide) shown - app.pkg else shown + app.pkg
+        prefs.edit().putStringSet("hidden", hidden).putStringSet("shown", shown).apply()
+    }
+
     val lastHost: String get() = prefs.getString("last_host", "") ?: ""
 
     private var conn: TvConnection? = null
