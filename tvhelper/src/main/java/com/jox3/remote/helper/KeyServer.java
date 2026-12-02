@@ -6,6 +6,7 @@ import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -19,6 +20,8 @@ import java.nio.charset.StandardCharsets;
  *   k CODIGO   pulsar y soltar una tecla
  *   d CODIGO   mantener presionada      u CODIGO   soltar
  *   t BASE64   escribir texto (UTF-8 en base64)
+ *   x X Y      tocar la pantalla        L X Y   toque largo
+ *   w X Y1 Y2  deslizar el dedo de Y1 a Y2
  *   q          salir
  * Así cada tecla llega al instante (el comando "input keyevent" tarda casi un segundo
  * en un TV box de 2 GB porque arranca un programa nuevo cada vez).
@@ -59,6 +62,9 @@ public final class KeyServer {
                         case 'r': key(KeyEvent.ACTION_DOWN, Integer.parseInt(arg), 1); break;
                         case 'u': key(KeyEvent.ACTION_UP, Integer.parseInt(arg), 0); break;
                         case 't': text(new String(Base64.decode(arg, Base64.DEFAULT), StandardCharsets.UTF_8)); break;
+                        case 'x': { String[] a = arg.split(" "); touch(f(a[0]), f(a[1]), f(a[1]), 40); break; }
+                        case 'L': { String[] a = arg.split(" "); touch(f(a[0]), f(a[1]), f(a[1]), 900); break; }
+                        case 'w': { String[] a = arg.split(" "); touch(f(a[0]), f(a[1]), f(a[2]), 220); break; }
                         case 'q': System.exit(0); return;
                         default: break;
                     }
@@ -103,6 +109,28 @@ public final class KeyServer {
         KeyEvent ev = new KeyEvent(now, now, action, code, repeat, 0,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
         inject(ev);
+    }
+
+    private static float f(String v) { return Float.parseFloat(v); }
+
+    /** Toque de pantalla de verdad: baja el dedo en (x, y1), lo lleva a y2 y lo levanta. */
+    private static void touch(float x, float y1, float y2, long durationMs) throws Exception {
+        long down = SystemClock.uptimeMillis();
+        motion(down, down, MotionEvent.ACTION_DOWN, x, y1);
+        int steps = y1 == y2 ? 1 : 10;
+        for (int i = 1; i <= steps; i++) {
+            Thread.sleep(Math.max(1, durationMs / steps));
+            float yy = y1 + (y2 - y1) * i / steps;
+            motion(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x, yy);
+        }
+        motion(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y2);
+    }
+
+    private static void motion(long down, long now, int action, float x, float y) throws Exception {
+        MotionEvent ev = MotionEvent.obtain(down, now, action, x, y, 0);
+        ev.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        inject(ev);
+        ev.recycle();
     }
 
     private static void text(String s) throws Exception {

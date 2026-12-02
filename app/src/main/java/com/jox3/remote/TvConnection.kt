@@ -197,6 +197,9 @@ class TvConnection(private val context: Context, val host: String, val port: Int
         val arg = msg.substring(2)
         val cmd = when (msg[0]) {
             'k', 'u' -> "input keyevent $arg"
+            'x' -> arg.split(' ').let { "input tap ${it[0]} ${it[1]}" }
+            'L' -> arg.split(' ').let { "input swipe ${it[0]} ${it[1]} ${it[0]} ${it[1]} 900" }
+            'w' -> arg.split(' ').let { "input swipe ${it[0]} ${it[1]} ${it[0]} ${it[2]} 220" }
             't' -> {
                 val txt = String(Base64.decode(arg, Base64.DEFAULT), Charsets.UTF_8)
                 "input text '" + txt.replace("'", "").replace(" ", "%s") + "'"
@@ -231,6 +234,7 @@ class TvConnection(private val context: Context, val host: String, val port: Int
             val s = runCatching { d.open("tcp:7788") }.getOrNull()
             if (s != null) {
                 cursorStream = s
+                scope.launch { cursorReaderLoop(s) }
                 if (!cursorLoopStarted) {
                     cursorLoopStarted = true
                     scope.launch { cursorWriterLoop() }
@@ -247,6 +251,21 @@ class TvConnection(private val context: Context, val host: String, val port: Int
     fun cursorLongClick() { cursorQueue.trySend("l") }
     fun cursorScroll(dy: Float) { cursorQueue.trySend("s %.1f".format(java.util.Locale.US, dy)) }
     fun cursorHide() { cursorQueue.trySend("h") }
+
+    /**
+     * El TV contesta con la posición del puntero ("x X Y", "L X Y", "w X Y1 Y2") y aquí se le
+     * pasa al servidor de teclas, que hace el toque de verdad en la pantalla.
+     */
+    private fun cursorReaderLoop(s: dadb.AdbStream) {
+        try {
+            while (true) {
+                val line = s.source.readUtf8Line() ?: break
+                if (line.startsWith("x ") || line.startsWith("L ") || line.startsWith("w ")) keyQueue.trySend(line)
+            }
+        } catch (_: Throwable) {
+        }
+        if (cursorStream === s) cursorStream = null
+    }
 
     private suspend fun cursorWriterLoop() {
         for (msg in cursorQueue) {

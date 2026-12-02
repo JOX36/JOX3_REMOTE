@@ -535,6 +535,7 @@ private fun IconKey(icon: ImageVector, description: String, onClick: () -> Unit)
 
 // ------------------------------------------------------------------ Puntero
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PointerScreen(vm: RemoteViewModel) {
     LaunchedEffect(vm.connId) { vm.startCursor() }
@@ -553,8 +554,8 @@ private fun PointerScreen(vm: RemoteViewModel) {
                 TextButton(onClick = { vm.startCursor() }) { Text("Reintentar") }
             }
             true -> Text(
-                "Mueve el dedo en el cuadro · toca para hacer clic · deja presionado para clic largo · " +
-                    "usa la franja de la derecha para subir y bajar",
+                "Mueve el dedo en el cuadro para llevar la flecha. Para hacer clic, levanta el dedo y da " +
+                    "un toque corto en el cuadro o usa el botón CLIC. La franja de la derecha sube y baja.",
                 color = Color.Gray, fontSize = 13.sp,
             )
         }
@@ -624,10 +625,30 @@ private fun PointerScreen(vm: RemoteViewModel) {
             }
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Top,
+        ) {
             IconKey(Icons.Filled.ArrowBack, "Atrás") { vm.key(KeyEvent.KEYCODE_BACK) }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(width = 130.dp, height = 64.dp).clip(RoundedCornerShape(32.dp)).background(Acento)
+                        .combinedClickable(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                vm.cursorClick()
+                            },
+                            onLongClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                vm.cursorLongClick()
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) { Text("CLIC", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 20.sp) }
+                Text("Clic donde está la flecha", fontSize = 12.sp, color = Color.Gray)
+            }
             IconKey(Icons.Filled.Home, "Inicio") { vm.key(KeyEvent.KEYCODE_HOME) }
-            RoundKey("⏯", "Play / pausa", size = 64.dp) { vm.key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
         }
     }
 }
