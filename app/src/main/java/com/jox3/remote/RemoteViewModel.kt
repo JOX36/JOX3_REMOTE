@@ -18,6 +18,27 @@ enum class Phase { Desconectado, Conectando, Conectado }
 class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("remote", Context.MODE_PRIVATE)
+    private val store = Devices(prefs)
+
+    /** TV box guardados (con su nombre). */
+    var devices by mutableStateOf(store.all())
+        private set
+
+    /** IP del TV box conectado ahora. */
+    var currentHost by mutableStateOf("")
+        private set
+
+    fun titleFor(host: String): String = devices.firstOrNull { it.host == host }?.title ?: host
+
+    fun rename(host: String, name: String) {
+        devices = store.rename(host, name)
+        if (host == currentHost) deviceName = titleFor(host)
+    }
+
+    fun forget(host: String) {
+        devices = store.forget(host)
+        if (host == lastHost && phase != Phase.Conectado) prefs.edit().remove("last_host").apply()
+    }
 
     var phase by mutableStateOf(Phase.Desconectado)
         private set
@@ -164,7 +185,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 c.onLost = { viewModelScope.launch { if (conn === c && !reconnecting) reconnect() } }
                 conn = c
                 prefs.edit().putString("last_host", h).apply()
-                deviceName = c.model
+                devices = store.remember(h, c.model)
+                currentHost = h
+                deviceName = titleFor(h)
                 runCatching { c.ensureHelper { status = it } }
                     .onFailure { error = it.message }
                 status = "Preparando el control…"
@@ -271,6 +294,23 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         val c = conn ?: return
         viewModelScope.launch { runCatching { c.launch(app) }.onFailure { error = it.message } }
     }
+
+    fun uninstall(app: TvApp) {
+        val c = conn ?: return
+        viewModelScope.launch {
+            val out = runCatching { c.uninstall(app) }.getOrElse { it.message ?: "" }
+            if (out.contains("Success")) {
+                apps = apps.filter { it.pkg != app.pkg }
+                notice = "«${app.label}» se desinstaló del TV."
+            } else {
+                error = "No se pudo desinstalar «${app.label}». ${out.take(200)}"
+            }
+        }
+    }
+
+    var notice by mutableStateOf<String?>(null)
+        private set
+    fun clearNotice() { notice = null }
 
     fun forceStop(app: TvApp) {
         val c = conn ?: return

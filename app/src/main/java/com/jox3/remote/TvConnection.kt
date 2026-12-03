@@ -30,6 +30,7 @@ data class TvApp(
     val activity: String?,
     val iconPng: ByteArray?,
     val isTvApp: Boolean,
+    val isSystem: Boolean = false,
 )
 
 /**
@@ -318,6 +319,7 @@ class TvConnection(private val context: Context, val host: String, val port: Int
                 activity = o.optString("activity", "").ifEmpty { null },
                 iconPng = icon,
                 isTvApp = o.optBoolean("tv", false),
+                isSystem = o.optBoolean("system", false),
             )
         }
     }.getOrNull()
@@ -336,6 +338,16 @@ class TvConnection(private val context: Context, val host: String, val port: Int
 
     suspend fun forceStop(pkg: String) = withContext(Dispatchers.IO) {
         shellText(requireDadb(), "am force-stop $pkg")
+    }
+
+    /**
+     * Desinstala una app. Las del sistema solo se pueden quitar para el usuario
+     * (se recuperan con «cmd package install-existing»). Devuelve el mensaje del TV.
+     */
+    suspend fun uninstall(app: TvApp): String = withContext(Dispatchers.IO) {
+        val d = requireDadb()
+        val cmd = if (app.isSystem) "pm uninstall -k --user 0 ${app.pkg}" else "pm uninstall ${app.pkg}"
+        shellText(d, cmd).trim()
     }
 
     suspend fun openSettings() = withContext(Dispatchers.IO) {
