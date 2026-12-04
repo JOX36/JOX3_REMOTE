@@ -42,6 +42,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
@@ -131,6 +133,13 @@ fun App(vm: RemoteViewModel) {
                 }
             }
             UpdateDialogs(vm)
+            vm.notice?.let { msg ->
+                AlertDialog(
+                    onDismissRequest = { vm.clearNotice() },
+                    confirmButton = { TextButton(onClick = { vm.clearNotice() }) { Text("Listo") } },
+                    text = { Text(msg) },
+                )
+            }
             vm.error?.let { msg ->
                 AlertDialog(
                     onDismissRequest = { vm.clearError() },
@@ -183,6 +192,34 @@ private fun UpdateDialogs(vm: RemoteViewModel) {
     }
 }
 
+// ------------------------------------------------------------------ Nombre del TV box
+
+@Composable
+private fun RenameDialog(host: String, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember(host) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nombre del TV box") },
+        text = {
+            Column {
+                Text("IP: $host", color = Color.Gray, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(30) },
+                    singleLine = true,
+                    placeholder = { Text("Ej: Sala, Cuarto, Onn") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onSave(name) }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(name) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
 // ------------------------------------------------------------------ Conexión
 
 @Composable
@@ -210,6 +247,42 @@ private fun ConnectScreen(vm: RemoteViewModel) {
             return@Column
         }
 
+        var renaming by remember { mutableStateOf<String?>(null) }
+        renaming?.let { host ->
+            RenameDialog(
+                host = host,
+                initial = vm.devices.firstOrNull { it.host == host }?.name ?: "",
+                onDismiss = { renaming = null },
+                onSave = { vm.rename(host, it); renaming = null },
+            )
+        }
+
+        if (vm.devices.isNotEmpty()) {
+            Card {
+                Text("Mis TV box", fontWeight = FontWeight.SemiBold)
+                vm.devices.forEach { dev ->
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Boton)
+                            .clickable { vm.connect(dev.host) }.padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("📺", fontSize = 22.sp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(dev.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                listOf(dev.host, dev.model).filter { it.isNotBlank() && it != dev.title }.joinToString(" · "),
+                                color = Color.Gray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = { renaming = dev.host }) { Icon(Icons.Filled.Edit, "Cambiar nombre") }
+                        IconButton(onClick = { vm.forget(dev.host) }) { Icon(Icons.Filled.Delete, "Olvidar", tint = Color.Gray) }
+                    }
+                }
+            }
+        }
+
         Card {
             Text("Buscar en mi Wi‑Fi", fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
@@ -231,7 +304,10 @@ private fun ConnectScreen(vm: RemoteViewModel) {
                 ) {
                     Text("📺", fontSize = 22.sp)
                     Spacer(Modifier.width(12.dp))
-                    Text(host, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                    Column(Modifier.weight(1f)) {
+                        Text(vm.titleFor(host), fontWeight = FontWeight.Medium)
+                        if (vm.titleFor(host) != host) Text(host, color = Color.Gray, fontSize = 12.sp)
+                    }
                     Text("Conectar", color = Acento)
                 }
             }
@@ -299,8 +375,25 @@ private fun ConnectedScreen(vm: RemoteViewModel) {
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(vm.deviceName, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            var renaming by remember { mutableStateOf(false) }
+            var switching by remember { mutableStateOf(false) }
+            if (renaming) {
+                RenameDialog(
+                    host = vm.currentHost,
+                    initial = vm.devices.firstOrNull { it.host == vm.currentHost }?.name ?: "",
+                    onDismiss = { renaming = false },
+                    onSave = { vm.rename(vm.currentHost, it); renaming = false },
+                )
+            }
+            Column(Modifier.weight(1f).clickable { renaming = true }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        vm.deviceName, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Filled.Edit, "Cambiar nombre", Modifier.size(16.dp), tint = Color.Gray)
+                }
                 Text(
                     when {
                         vm.reconnecting -> "Reconectando…"
@@ -310,6 +403,26 @@ private fun ConnectedScreen(vm: RemoteViewModel) {
                     color = if (vm.reconnecting) Color(0xFFFFC107) else if (vm.fastKeys) Acento else Color.Gray,
                     fontSize = 12.sp,
                 )
+            }
+            val others = vm.devices.filter { it.host != vm.currentHost }
+            if (others.isNotEmpty()) {
+                Box {
+                    IconButton(onClick = { switching = true }) { Text("📺", fontSize = 20.sp) }
+                    DropdownMenu(expanded = switching, onDismissRequest = { switching = false }) {
+                        Text("Cambiar a:", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        others.forEach { dev ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(dev.title)
+                                        Text(dev.host, color = Color.Gray, fontSize = 12.sp)
+                                    }
+                                },
+                                onClick = { switching = false; vm.connect(dev.host) },
+                            )
+                        }
+                    }
+                }
             }
             IconButton(onClick = { vm.openSettings() }) { Icon(Icons.Filled.Settings, "Ajustes del TV") }
             IconButton(onClick = { vm.disconnect(forget = true) }) { Icon(Icons.Filled.Close, "Desconectar") }
@@ -660,6 +773,26 @@ private fun PointerScreen(vm: RemoteViewModel) {
 private fun AppsScreen(vm: RemoteViewModel) {
     var query by remember { mutableStateOf("") }
     var showHidden by remember { mutableStateOf(false) }
+    var toUninstall by remember { mutableStateOf<TvApp?>(null) }
+    toUninstall?.let { app ->
+        AlertDialog(
+            onDismissRequest = { toUninstall = null },
+            title = { Text("¿Desinstalar «${app.label}»?") },
+            text = {
+                Text(
+                    if (app.isSystem) "Es una app que vino con el TV box. Se quita para tu usuario y deja de aparecer; " +
+                        "si después la necesitas, se puede recuperar. Quita solo apps que estés seguro de no usar."
+                    else "Se borra del TV box junto con sus datos."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.uninstall(app); toUninstall = null }) {
+                    Text("Desinstalar", color = Color(0xFFFF8A80))
+                }
+            },
+            dismissButton = { TextButton(onClick = { toUninstall = null }) { Text("Cancelar") } },
+        )
+    }
     val hiddenCount = vm.apps.count { vm.isHidden(it) }
     val list = vm.apps.filter {
         (showHidden || !vm.isHidden(it)) &&
@@ -721,6 +854,10 @@ private fun AppsScreen(vm: RemoteViewModel) {
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Abrir en el TV") }, onClick = { menu = false; vm.launch(app) })
                         DropdownMenuItem(text = { Text("Cerrar app (forzar)") }, onClick = { menu = false; vm.forceStop(app) })
+                        DropdownMenuItem(
+                            text = { Text("Desinstalar", color = Color(0xFFFF8A80)) },
+                            onClick = { menu = false; toUninstall = app },
+                        )
                         if (vm.isHidden(app)) {
                             DropdownMenuItem(text = { Text("Volver a mostrar") }, onClick = { menu = false; vm.setHidden(app, false) })
                         } else {
